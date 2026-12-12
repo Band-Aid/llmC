@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import unittest
 
 from helpers import TempHome, get_json, put
@@ -98,6 +99,16 @@ class Requests(TempHome):
         os.symlink(secret, d / "103-1.req")                          # a link out of the outbox is not followed
         self.assertEqual(requests_.pending(), [])
 
+    def test_an_outbox_that_became_a_link_is_not_read(self):
+        d = self._file("106-1.req", f"rw\n{self.proj}\nneed it\n")
+        elsewhere = os.path.join(self.base, "elsewhere")
+        os.rename(d, elsewhere)
+        os.symlink(elsewhere, d)
+        self.assertEqual(requests_.pending(), [])
+        with self.assertRaises(policy.PolicyError):
+            requests_.resolve("106-1", "dismiss", "test")
+        self.assertTrue(os.path.exists(os.path.join(elsewhere, "106-1.req")))
+
     def test_request_for_a_forbidden_path_cannot_be_approved(self):
         self._file("104-1.req", f"rw\n{os.environ['LLMC_HOME']}\nplease\n")
         r = requests_.pending()[0]
@@ -141,6 +152,47 @@ class Prepare(TempHome):
         env = prep.base_env(pol, d, {"ANTHROPIC_API_KEY": "K", "AWS_SECRET_ACCESS_KEY": "S", "TERM": "xterm"})
         self.assertNotIn("ANTHROPIC_API_KEY", env)
         self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+
+    def test_links_left_by_the_sandbox_lead_nowhere(self):
+        real = os.environ["LLMC_REAL_FREEHAND_HOME"]
+        put(os.path.join(real, "auth.json"), {"accounts": {"me": {"refresh_token": "R"}}, "api_keys": {"A_KEY": "K"}})
+        put(os.path.join(real, "config.json"), {"model": "m1", "projects": {self.proj: "trusted"}})
+        pol = policy.load()
+        d = prep.prepare(pol, "native", self.proj)
+        mine = os.path.join(self.base, "mine")                        # the person's: a folder with one old file
+        victim = os.path.join(mine, "victim")
+        os.makedirs(mine)
+        put(victim, "untouched")
+        os.utime(victim, (0, 0))
+
+        def link(target, at):
+            if os.path.lexists(at):
+                shutil.rmtree(at) if os.path.isdir(at) and not os.path.islink(at) else os.remove(at)
+            os.symlink(target, at)
+
+        def untouched():
+            self.assertEqual((os.listdir(mine), open(victim).read()), (["victim"], "untouched"))
+
+        fh = d["freehand"]
+        for name in ("AGENTS.md", "auth.json", f"auth.json.llmc-{os.getpid()}", f"AGENTS.md.llmc-{os.getpid()}"):
+            link(victim, fh / name)
+        link(os.path.join(real, "auth.json"), fh / "config.json")     # would bring the whole sign-in inside
+        link(victim, d["bin"] / "llmc-request")
+        link(os.path.join(mine, "new"), d["home"] / ".gitconfig")
+        link(mine, d["tmp"])                                          # the sweep removes what is old in there
+        prep.prepare(pol, "native", self.proj)
+        untouched()
+        for f in ("AGENTS.md", "auth.json", "config.json"):
+            self.assertFalse(os.path.islink(fh / f), f)
+        self.assertNotIn("refresh_token", (fh / "config.json").read_text())
+        self.assertEqual(get_json(fh / "auth.json")["api_keys"], {"A_KEY": "K"})
+        self.assertIn("llmc-request", (d["bin"] / "llmc-request").read_text())
+        for key in ("freehand", "home", "bin", "requests", "tmp", "root"):     # whole folders, the root last
+            link(mine, d[key])
+            prep.prepare(pol, "native", self.proj)
+            untouched()
+            self.assertTrue(os.path.isdir(d[key]) and not os.path.islink(d[key]), key)
+        self.assertIn("Sandbox", (fh / "AGENTS.md").read_text())
 
     def test_environment_starts_empty(self):
         with policy.edit("test", "x") as p:

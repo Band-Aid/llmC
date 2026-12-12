@@ -14,8 +14,11 @@ class RunError(RuntimeError):
 def prepare(pol: dict, backend: str, cwd: str, argv: list[str], host_env: dict[str, str], run_id: str,
             quiet: bool = False, tty: bool = False) -> tuple[list[str], dict[str, str], list[Path], dict]:
     """(command, environment, files to delete afterwards, notes)."""
-    d = prep.prepare(pol, backend, cwd)
-    skill_notes = skills.sync(pol, d["freehand"] / "skills")
+    try:
+        d = prep.prepare(pol, backend, cwd)
+    except OSError as e:
+        raise RunError(f"the sandbox's own folders under {policy.sandbox_root()} could not be prepared ({e}).") from e
+    skill_notes = skills.sync(pol)
     if backend == "native":
         from . import native
         if not os.path.exists(native.SANDBOX_EXEC):

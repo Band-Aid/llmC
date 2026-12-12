@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import tempfile
-from pathlib import Path
 
 from . import policy, prep
 
@@ -75,27 +75,38 @@ def listing(pol: dict) -> list[dict]:
     return rows
 
 
-def _snapshot(root: str) -> dict[str, tuple]:
-    """What a skill folder holds, as far as a copy has to match it. Links are recorded as links, never followed:
-    a link out of a skill must not carry what it points at into the sandbox."""
+def _snapshot(fd: int) -> dict[str, tuple]:
+    """What the skill folder *fd* holds, as far as a copy has to match it. Links are recorded as links, never
+    followed: a link out of a skill must not carry what it points at into the sandbox."""
     out: dict[str, tuple] = {}
-    stack = [""]
-    while stack:
-        rel = stack.pop()
-        with os.scandir(os.path.join(root, rel)) as it:
-            for e in it:
-                if e.name in SKIP:
-                    continue
-                r = os.path.join(rel, e.name)
-                if e.is_symlink():
-                    out[r] = ("link", os.readlink(e.path))
-                elif e.is_dir(follow_symlinks=False):
-                    out[r] = ("dir",)
-                    stack.append(r)
-                elif e.is_file(follow_symlinks=False):
-                    st = e.stat(follow_symlinks=False)
-                    out[r] = ("file", st.st_size, st.st_mtime_ns, st.st_mode & 0o111)
+
+    def walk(cur: int, rel: str) -> None:
+        for name in os.listdir(cur):
+            if name in SKIP:
+                continue
+            r = os.path.join(rel, name)
+            st = os.stat(name, dir_fd=cur, follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode):
+                out[r] = ("link", os.readlink(name, dir_fd=cur))
+            elif stat.S_ISDIR(st.st_mode):
+                out[r] = ("dir",)
+                sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=cur)
+                try:
+                    walk(sub, r)
+                finally:
+                    os.close(sub)
+            elif stat.S_ISREG(st.st_mode):
+                out[r] = ("file", st.st_size, st.st_mtime_ns, st.st_mode & 0o111)
+    walk(fd, "")
     return out
+
+
+def _snapshot_of(path: str) -> dict[str, tuple]:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        return _snapshot(fd)
+    finally:
+        os.close(fd)
 
 
 def _copy(src: str, dst: str, snap: dict[str, tuple]) -> None:
@@ -109,21 +120,14 @@ def _copy(src: str, dst: str, snap: dict[str, tuple]) -> None:
             shutil.copy2(os.path.join(src, rel), os.path.join(dst, rel), follow_symlinks=False)
 
 
-def _remove(path: Path) -> None:
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
-
-
-def sync(pol: dict, dest: Path) -> list[str]:
-    """Make *dest* (the skills folder of the sandbox's Freehand) hold a copy of every listed skill and none that
-    left the list. Returns notes for the person.
+def sync(pol: dict) -> list[str]:
+    """Make the skills folder of the sandbox's Freehand hold a copy of every listed skill and none that left the
+    list. Returns notes for the person.
 
     The sandbox can write this folder: it may keep skills of its own there, which stay (which names are llmc's is
     recorded on the host, in ~/.llmc/skills.json), and it may have changed a copy or left a link where one goes.
-    A copy that no longer matches its original in names, sizes or times is replaced, and nothing is written
-    through a link found here."""
+    A copy that no longer matches its original in names, sizes or times is replaced, and the folder is reached
+    and written without following links (prep.owned)."""
     chosen, notes = plan(pol)
     record = policy.home() / "skills.json"
     old = [n for n in prep._read_json(record).get("copied") or []
@@ -131,28 +135,36 @@ def sync(pol: dict, dest: Path) -> list[str]:
     if not chosen and not old:
         return notes
     try:
-        if dest.is_symlink():
-            dest.unlink()
-        dest.mkdir(parents=True, exist_ok=True)
-        for name in old:
-            if name not in chosen:
-                _remove(dest / name)
+        with prep.owned("freehand", "skills") as dest:
+            for name in old:
+                if name not in chosen:
+                    prep.clear(name, dest)
+            for name, src in chosen.items():
+                try:
+                    _place(name, src, dest)
+                except OSError as e:
+                    notes.append(f"the skill {name} could not be copied from {src} ({e}).")
     except OSError as e:
         return notes + [f"the sandbox's skills folder could not be prepared ({e})."]
-    for name, src in chosen.items():
-        target = dest / name
-        try:
-            snap = _snapshot(src)
-            if target.is_dir() and not target.is_symlink() and _snapshot(str(target)) == snap:
-                continue
-            stage = tempfile.mkdtemp(prefix="skill-", dir=policy.home())      # built where no sandbox can reach
-            try:
-                _copy(src, os.path.join(stage, name), snap)
-                _remove(target)
-                os.rename(os.path.join(stage, name), target)
-            finally:
-                shutil.rmtree(stage, ignore_errors=True)
-        except OSError as e:
-            notes.append(f"the skill {name} could not be copied from {src} ({e}).")
     prep._write_json(record, {"copied": sorted(chosen)})
     return notes
+
+
+def _place(name: str, src: str, dest: int) -> None:
+    snap = _snapshot_of(src)
+    try:
+        have = prep.open_dir(name, dest, repair=False)
+        try:
+            if _snapshot(have) == snap:
+                return
+        finally:
+            os.close(have)
+    except OSError:
+        pass                                              # not there, or not a folder: placed anew below
+    stage = tempfile.mkdtemp(prefix="skill-", dir=policy.home())      # built where no sandbox can reach
+    try:
+        _copy(src, os.path.join(stage, name), snap)
+        prep.clear(name, dest)
+        os.rename(os.path.join(stage, name), name, dst_dir_fd=dest)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)

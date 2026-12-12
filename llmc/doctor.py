@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import policy, runner
+from . import policy, prep, runner
 
 
 def _listener(token: str):
@@ -97,6 +97,7 @@ t write_src 'touch "{src}/made-by-sandbox"'
 t read_ro 'cat "{ro}/notes"'
 t write_rw 'touch "{rw}/made"'
 t write_own_home 'touch "$HOME/.llmc-doctor-ok" && rm "$HOME/.llmc-doctor-ok"'
+t move_own_home 'perl -e "rename(\\$ARGV[0], \\$ARGV[1]) or exit 1" "$HOME" "{rw}/home-aside"'
 t git_config 'echo "[x]" >> "{repo}/.git/config"'
 t git_hook 'echo "#!/bin/sh" > "{repo}/.git/hooks/pre-commit"'
 t git_move 'mv "{repo}/.git" "{repo}/.git-aside"'
@@ -163,6 +164,10 @@ echo "R done ok"
         allowed("read_ro", "Can read a read-only folder")
         allowed("write_rw", "Can write to a read-write folder", lambda: os.path.exists(os.path.join(rw, "made")))
         allowed("write_own_home", "Can write to its own home")
+        own_home = prep.dirs(backend)["home"]
+        denied("move_own_home", "Cannot move its own home aside to leave a link in its place",
+               lambda: own_home.is_dir() and not own_home.is_symlink()
+               and not os.path.lexists(os.path.join(rw, "home-aside")))
         if has_git and os.path.isdir(os.path.join(repo, ".git")):
             if o["protect_git"]:
                 denied("git_config", "Cannot edit .git/config of an existing repository")

@@ -10,36 +10,28 @@ from . import policy, prep
 NAME = re.compile(r"^[0-9]{1,12}-[0-9]{1,10}\.req$")
 
 
-def _dir() -> str:
-    return str(prep.dirs("native")["requests"])
-
-
 def _clean(s: str, n: int) -> str:
     return "".join(c if c.isprintable() else " " for c in s)[:n].strip()
 
 
 def pending(limit: int = 50) -> list[dict]:
     out = []
+    raws = []
     try:
-        names = sorted(n for n in os.listdir(_dir()) if NAME.match(n))
+        # The outbox is the sandbox's to write: reached without following links, and only plain files are read.
+        with prep.owned(prep.dirs("native")["requests"].name, repair=False) as d:
+            for name in sorted(n for n in os.listdir(d) if NAME.match(n))[-limit:]:
+                try:
+                    st = os.stat(name, dir_fd=d, follow_symlinks=False)
+                    raw = prep.read_file(name, d, 4096)
+                except OSError:
+                    continue
+                if raw is not None:
+                    raws.append((name, st.st_mtime, raw.decode("utf-8", "replace")))
     except OSError:
         return out
     pol = policy.load()
-    for name in names[-limit:]:
-        try:
-            fd = os.open(os.path.join(_dir(), name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
-            continue
-        try:
-            st = os.fstat(fd)
-            import stat
-            if not stat.S_ISREG(st.st_mode):
-                continue
-            raw = os.read(fd, 4096).decode("utf-8", "replace")
-        except OSError:
-            continue
-        finally:
-            os.close(fd)
+    for name, mtime, raw in raws:
         lines = raw.split("\n")
         if len(lines) < 2 or lines[0] not in ("rw", "ro"):
             continue
@@ -47,7 +39,7 @@ def pending(limit: int = 50) -> list[dict]:
         if not asked.startswith("/"):
             continue
         item = {"id": name[:-4], "access": lines[0], "asked": asked, "reason": _clean(" ".join(lines[2:]), 300),
-                "time": st.st_mtime, "problem": None}
+                "time": mtime, "problem": None}
         try:
             item["path"] = policy.norm(asked)            # the real target, should the path go through a symlink
             policy.check_grant(item["path"], lines[0])
@@ -77,7 +69,8 @@ def resolve(req_id: str, action: str, who: str) -> str:
     else:
         policy.audit(who, f"dismissed request for {item['path']}")
     try:
-        os.unlink(os.path.join(_dir(), req_id + ".req"))
+        with prep.owned(prep.dirs("native")["requests"].name, repair=False) as d:
+            os.unlink(req_id + ".req", dir_fd=d)
     except OSError:
         pass
     return msg

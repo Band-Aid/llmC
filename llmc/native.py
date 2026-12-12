@@ -52,7 +52,9 @@ def build(pol: dict, cwd: str, host_env: dict[str, str], extra_ro: list[str] | N
     tool_ro = [r for t in enabled for r in t["roots"]] + list(extra_ro or [])
     hide = [h for t in enabled for h in t["hide"]]
     folders = sorted(pol["folders"], key=lambda f: len(f["path"]))
-    sb_root = os.path.realpath(d["root"])
+    # As named, not resolved: were the name ever a link, allowing what it points at would hand that folder over.
+    sb_root = str(d["root"])
+    sb_top = sorted({str(p) for b in policy.BACKENDS for p in prep.dirs(b).values()})
     me = os.path.realpath(policy.home())
 
     # Every folder on the way to something readable can be stat'ed (so paths resolve) but not listed.
@@ -132,6 +134,9 @@ def build(pol: dict, cwd: str, host_env: dict[str, str], extra_ro: list[str] | N
           f"(deny file-read* file-write* (subpath {q(me)}))",
           f"(allow file-read-metadata (literal {q(me)}))",
           f"(allow file-read* file-write* (subpath {q(sb_root)}))",
+          "; its own folders stay where they are: llmc writes into them outside the sandbox at the next start, and a "
+          "link put in the place of one would lead that elsewhere",
+          "(deny file-write-unlink " + " ".join(f"(literal {q(p)})" for p in sb_top) + ")",
           f"(deny file-read* file-write* (subpath {q(str(policy.real_freehand_home()))}))",
           "(deny file-write* " + " ".join(f"(subpath {q(p)})" for p in
                                           [str(policy.source_root())] + list(no_write or [])) + ")",

@@ -76,6 +76,20 @@ class NativeSandbox(TempHome):
         self.denied(f'touch "{policy.source_root()}/x"')
         self.ok('touch "$HOME/x" && touch "$TMPDIR/y" && test "$HOME" != "' + home + '"')
 
+    def test_its_own_folders_stay_folders(self):
+        # llmc writes into these outside the sandbox at the next start; a link in the place of one would lead that
+        # (or, for the root, the next sandbox's own access) to wherever it points.
+        own = sorted({str(p) for b in policy.BACKENDS for p in prep.dirs(b).values()})
+        self.sh("; ".join(f'mv "{p}" "{self.proj}/aside-{i}"; rmdir "{p}"; ln -s "{self.out}" "{p}"'
+                          for i, p in enumerate(own)))
+        self.assertEqual(len(own), 7)
+        for p in own:
+            self.assertTrue(os.path.isdir(p) and not os.path.islink(p), p)
+        self.assertEqual([n for n in os.listdir(self.proj) if n.startswith("aside")], [])
+        self.ok('echo x > "$HOME/f" && echo x > "$TMPDIR/f" && mkdir "$HOME/d" && mv "$HOME/d" "$HOME/e" && '
+                'rm -r "$HOME/f" "$TMPDIR/f" "$HOME/e"')
+        self.denied(f'cat "{self.out}/file"')
+
     def test_no_way_to_ask_the_rest_of_the_mac_for_help(self):
         self.denied('open -a Calculator')
         self.denied('osascript -e "tell application \\"Finder\\" to get name of home"')
