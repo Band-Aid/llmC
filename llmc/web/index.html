@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llmc · Sandbox permissions</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div>
+      <h1>Sandbox permissions</h1>
+      <p class="sub">What Freehand can reach when you start it with <code>llmc</code>. The model cannot open this page or change these settings.</p>
+    </div>
+    <div id="summary" class="summary"></div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="notice" class="notice" hidden></div>
+  <div id="offline" class="notice bad" hidden>This page lost its server. Run <code>llmc ui</code> again.</div>
+
+  <section id="requests-card" class="card attention" hidden>
+    <h2>The sandbox is asking for access</h2>
+    <p class="hint">Filed from inside with <code>llmc-request</code>. The reason is the model's own words; read it as a request, not as a fact.</p>
+    <div id="requests"></div>
+  </section>
+
+  <section class="card">
+    <h2>Folders</h2>
+    <p class="hint">The sandbox sees these folders and nothing else of yours. The most specific entry decides, so you can block a subfolder of a folder you granted.</p>
+    <div id="folders" class="rows"></div>
+    <form id="add-folder" class="addrow">
+      <input id="folder-path" type="text" placeholder="/path/to/folder" autocomplete="off" spellcheck="false" aria-label="Folder path">
+      <button type="button" id="pick" class="ghost">Choose…</button>
+      <select id="folder-access" aria-label="Access">
+        <option value="rw">Read and write</option>
+        <option value="ro">Read only</option>
+        <option value="none">Blocked</option>
+      </select>
+      <button type="submit" class="primary">Add</button>
+    </form>
+    <p class="foot" id="always"></p>
+  </section>
+
+  <section class="card">
+    <h2>Where it runs</h2>
+    <div id="backends" class="choice"></div>
+  </section>
+
+  <section class="card">
+    <h2>Tools</h2>
+    <p class="hint" id="tools-hint"></p>
+    <div id="tools" class="rows"></div>
+    <div id="tools-extra"></div>
+  </section>
+
+  <section class="card">
+    <h2>Skills</h2>
+    <p class="hint">Freehand inside has its own home, without your skills. Name a skill's folder (one with a <code>SKILL.md</code>) or a folder of skills such as <code>~/.agents/skills</code>; a copy goes into the sandbox's Freehand each time a sandbox starts. The model can read everything in these folders. A project's own <code>.agents/skills</code> needs no entry here.</p>
+    <div id="skills" class="rows"></div>
+    <form id="add-skill" class="addrow">
+      <input id="skill-path" type="text" placeholder="/path/to/skills" autocomplete="off" spellcheck="false" aria-label="Skill folder path">
+      <button type="button" id="pick-skill" class="ghost">Choose…</button>
+      <button type="submit">Add</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Switches</h2>
+    <div id="options" class="rows"></div>
+  </section>
+
+  <section class="card">
+    <h2>Environment variables</h2>
+    <p class="hint">The sandbox starts with a clean environment. Only the variables named here are handed in from the shell you start <code>llmc</code> in. Anything handed in is readable by the model.</p>
+    <div id="env" class="chips"></div>
+    <form id="add-env" class="addrow narrow">
+      <input id="env-name" type="text" placeholder="VARIABLE_NAME" autocomplete="off" spellcheck="false" aria-label="Variable name">
+      <button type="submit">Add</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Running now</h2>
+    <div id="runs" class="rows"></div>
+  </section>
+
+  <section class="card">
+    <h2>Check that it holds</h2>
+    <p class="hint">Starts a sandbox with the settings above, plants a secret outside it and tries to read, write and connect its way out. Takes a few seconds.</p>
+    <button id="doctor" class="primary">Run the check</button>
+    <div id="doctor-out" class="checks"></div>
+  </section>
+
+  <details class="card" id="preview-box">
+    <summary>Exactly what is enforced</summary>
+    <p class="hint">Generated from the settings above each time a sandbox starts.</p>
+    <pre id="preview"></pre>
+  </details>
+
+  <details class="card">
+    <summary>Recent changes</summary>
+    <div id="audit" class="audit"></div>
+  </details>
+
+  <p class="foot center">Changes apply to sandboxes started from now on; a running one keeps the rules it started with. <button id="quit" class="link">Stop this page's server</button></p>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

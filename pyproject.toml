@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmc"
+version = "0.1.0"
+description = "Run Freehand in a sandbox whose folders and tools you manage from outside."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []          # standard library only: nothing else to trust in the thing that draws the boundary
+
+[project.scripts]
+llmc = "llmc.cli:main"
+
+[tool.setuptools]
+packages = ["llmc"]
+
+[tool.setuptools.package-data]
+llmc = ["web/*"]
