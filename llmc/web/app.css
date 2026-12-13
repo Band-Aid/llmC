@@ -34,7 +34,7 @@ pre { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto
 .rows > .row:first-child { border-top: 0; }
 .row .grow { flex: 1; min-width: 0; }
 .path { overflow-wrap: anywhere; }
-.row .about, .row .warn, .row .note { font-size: 13px; color: var(--soft); }
+.row .about, .row .warn, .row .note, .below .about { font-size: 13px; color: var(--soft); }
 .row .warn { color: var(--warn); background: var(--warn-bg); padding: 2px 8px; border-radius: 6px; display: inline-block; margin-top: 4px; }
 .empty { color: var(--soft); padding: 8px 0; font-size: 14px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
@@ -42,6 +42,7 @@ pre { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto
 .seg button:first-child { border-left: 0; }
 .seg button.on.rw { background: var(--rw-bg); color: var(--rw); font-weight: 600; }
 .seg button.on.ro { background: var(--ro-bg); color: var(--ro); font-weight: 600; }
+.seg button.on.pick { background: var(--ro-bg); color: var(--ro); font-weight: 600; }
 .seg button.on.none { background: var(--no-bg); color: var(--no); font-weight: 600; }
 button, select, input[type=text] { font: inherit; font-size: 14px; color: var(--ink); background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 12px; }

@@ -18,9 +18,12 @@ llmc doctor          # start a sandbox and try to break out of it; reports what 
 ```
 uv tool install -e ~/git/llmC        # puts `llmc` on your PATH; standard library only, no dependencies
 llmc setup                           # container backend, once: podman machine + image (not needed for native)
+llmc engine docker                   # only if the container should run under docker rather than podman
 ```
 
-Needs macOS, Freehand on your PATH, and for the container backend [podman](https://podman.io).
+Needs Freehand on your PATH and, for the container backend, [podman](https://podman.io) or docker. On macOS that is
+podman, Docker Desktop, OrbStack, colima or Rancher Desktop; on Linux, podman or docker running on the machine itself.
+The native backend is macOS only; Linux uses the container.
 
 ## What the sandbox gets
 
@@ -40,18 +43,54 @@ parent of it cannot be granted at all.
 
 ## Two backends, one set of permissions
 
-**Container** (default). A Linux container under podman. Granted folders are mounted at the same path they have on
-the Mac; anything else does not exist inside. Strongest separation. Tools are Linux ones, so a project's macOS-built
-`node_modules` or `.venv` will not run there. `apt-get install` works inside but is gone when the session ends; add
-packages that should stay in the page or with `llmc package add NAME`.
+**Container** (default). A Linux container under podman or docker. Granted folders are mounted at the same path they
+have on the Mac; anything else does not exist inside. Strongest separation. Tools are Linux ones, so a project's
+macOS-built `node_modules` or `.venv` will not run there. `apt-get install` works inside but is gone when the session
+ends; add packages that should stay in the page or with `llmc package add NAME`.
 
 **macOS sandbox** (`llmc backend native`). Freehand runs directly on the Mac under the system sandbox
 (`sandbox-exec`), with a generated profile that denies everything and then allows the system, the tool locations
 you switched on, and your folder list. Starts instantly and uses the tools you already have. Besides files it also
-keeps out the keychain, the clipboard, `open`/AppleScript, other processes and unix sockets (ssh-agent, podman).
+keeps out the keychain, the clipboard, `open`/AppleScript, other processes and unix sockets (ssh-agent, podman,
+docker).
 
 Switch per run with `llmc run --backend native`, or for good in the page. `llmc show` prints exactly what is
-enforced: the sandbox profile, or the image recipe and podman command.
+enforced: the sandbox profile, or the image recipe and the podman or docker command.
+
+### Linux
+
+On Linux the engine runs on your machine rather than in a virtual machine, so there is no `podman machine` to create
+(`llmc setup` only builds the image) and any folder you grant can be mounted, not just those under `/Users`. docker
+has to be running and usable by you (`sudo systemctl start docker`, and your user in the `docker` group, or rootless
+docker). Differences from macOS:
+
+- **Who root is.** Rootless podman and rootless docker map the container's root to you, so files the sandbox writes
+  are yours. With a docker whose root is the machine's root, llmc runs the program as your user and group instead
+  (after it has cut the routes back to the host), so nothing in your folders ends up owned by root. `apt-get install`
+  inside the container then needs rootless podman or docker.
+- **Your localhost.** The container reaches the host through the container network's gateway. llmc blackholes that
+  gateway address and the host names the engine defines (docker gets `host.docker.internal` added for this).
+  `llmc doctor` starts a listener on every interface for a moment and tries to reach it from inside; run it once
+  after setting up.
+- **SELinux.** Where it is enforcing (Fedora, RHEL), the container runs with label separation switched off, so that
+  your folders can be mounted without being relabelled.
+
+Not tested here against a real Linux engine yet; if `llmc doctor` fails on a check, treat the backend as unsafe.
+
+### podman or docker
+
+The container runs under either. Left alone, llmc takes podman when it is installed and docker otherwise; name one
+with `llmc engine podman|docker` (back to choosing itself: `llmc engine auto`) or in the page. Both get the same
+image recipe, mounts, dropped privileges and environment, and each builds and keeps its own copy of the image.
+What differs:
+
+- **Starting it.** llmc creates and starts the podman machine itself. docker has to be running already (Docker
+  Desktop, OrbStack, `colima start`, …); llmc says so when it is not.
+- **Who root is.** In a default podman machine the container's root is an ordinary user of the virtual machine. Under
+  docker it is the virtual machine's root, held back by the same dropped capabilities and `no-new-privileges`.
+- **This Mac's localhost.** Each engine gives the Mac its own name and address inside a container. llmc cuts the
+  ones it knows: podman's, Docker Desktop's, OrbStack's, and colima's and Rancher Desktop's (lima). `llmc doctor`
+  starts a listener on the Mac and tries to reach it from inside: run it once after switching engines.
 
 ## The permissions page
 
@@ -87,11 +126,12 @@ llmc exec -- CMD                 one command inside the sandbox
 llmc allow PATH [--ro]           grant a folder          llmc block PATH     hide a path inside a granted folder
 llmc forget PATH                 remove an entry         llmc ls             show everything
 llmc backend [container|native]  llmc tool [NAME on|off] llmc package add|remove NAME…
+llmc engine [auto|podman|docker] what runs the container
 llmc skill [add|remove PATH…]    the skills handed to Freehand inside: a skill's folder, or a folder of skills
 llmc requests                    what the sandbox asked for
 llmc show                        the generated profile / container command
 llmc doctor [--backend B]        plant secrets, start a sandbox, try to get out, report
-llmc setup | build               container: create the podman machine / build the image now
+llmc setup | build               container: create the podman machine (docker: check it runs) / build the image now
 ```
 
 ## What it does not do
@@ -103,7 +143,7 @@ llmc setup | build               container: create the podman machine / build th
   folder runs with your permissions when *you* run it. llmc keeps `.git/hooks` and `.git/config` read-only in
   repositories that exist when the sandbox starts (they run without you asking, e.g. from a shell prompt that
   calls `git status`); read the rest of a diff before running it, as you would a pull request.
-- **Not a defence against kernel or hypervisor bugs.** The container's VM is given `/Users` by podman (the
+- **Not a defence against kernel or hypervisor bugs.** The container's VM is given `/Users` by podman or docker (the
   container is not); the native backend relies on macOS's `sandbox-exec`, which Apple marks as deprecated though
   the system and browsers are built on the same mechanism.
 - Native backend, small print: the sandbox can write to other terminal windows' ttys, and a program whose output

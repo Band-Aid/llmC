@@ -15,6 +15,7 @@ from pathlib import Path
 
 ACCESS = ("rw", "ro", "none")
 BACKENDS = ("container", "native")
+ENGINES = ("auto", "podman", "docker")       # what runs the container; auto: podman if installed, else docker
 
 DEFAULT = {
     "version": 1,
@@ -30,7 +31,7 @@ DEFAULT = {
     "env": [],                           # names of host environment variables handed to the sandbox
     "skills": [],                        # folders (a skill, or a folder of skills) copied into the sandbox's Freehand
     "native": {"tools": {}, "custom_tools": []},      # tools: {id: bool}; custom_tools: [{"path":..., "enabled":...}]
-    "container": {"tools": {}, "packages": []},       # tools: {id: bool}; packages: extra apt package names
+    "container": {"engine": "auto", "tools": {}, "packages": []},   # packages: extra apt package names
 }
 
 # Never grantable, whatever the UI or CLI is asked: the sandbox manager's own state and the real Freehand home.
@@ -100,7 +101,8 @@ def check_grant(path: str, access: str) -> list[str]:
         raise PolicyError(f"{path} is your home folder or a parent of it. That is everything the sandbox is here to "
                           "keep out; grant the specific folders instead.")
     if path in ("/", "/Users", "/private", "/private/var", "/var", "/etc", "/private/etc", "/System", "/Library",
-                "/usr", "/bin", "/sbin", "/opt", "/Applications", "/Volumes", "/dev"):
+                "/usr", "/bin", "/sbin", "/opt", "/Applications", "/Volumes", "/dev", "/home", "/root", "/boot", "/proc",
+                "/sys", "/lib", "/lib64", "/run", "/mnt", "/media", "/srv", "/snap"):
         raise PolicyError(f"{path} is a system location and cannot be granted.")
     warnings = []
     src = str(source_root().parent)
@@ -147,6 +149,8 @@ def _clean(raw: dict) -> dict:
     for c in (raw.get("native") or {}).get("custom_tools") or []:
         if isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"].startswith("/"):
             p["native"]["custom_tools"].append({"path": c["path"], "enabled": bool(c.get("enabled", True))})
+    if (raw.get("container") or {}).get("engine") in ENGINES:
+        p["container"]["engine"] = raw["container"]["engine"]
     p["container"]["packages"] = sorted({x for x in (raw.get("container") or {}).get("packages") or []
                                          if isinstance(x, str) and package_ok(x)})
     return p

@@ -283,11 +283,11 @@ def sandbox_notes(pol: dict, backend: str, d: dict[str, Path]) -> str:
             L.append("- Network: the internet is reachable; connections to localhost are blocked, including to "
                      "servers you start yourself.")
     else:
-        L.append("- This is a Linux container (Debian), not the person's Mac. `apt-get install` works but is gone "
+        L.append("- This is a Linux container (Debian), not the person's own machine. `apt-get install` works but is gone "
                  "when the session ends; packages that should stay are added by the person in the llmc UI.")
         if not o["localhost"]:
-            L.append("- Network: the internet is reachable; services on the person's Mac (host.containers.internal) "
-                     "are not.")
+            L.append("- Network: the internet is reachable; services on the person's own machine (host.containers.internal, "
+                     "host.docker.internal) are not.")
     if o["protect_git"]:
         L.append("- In repositories that existed when the sandbox started, `.git/hooks` and `.git/config` are "
                  "read-only. Commits, branches and everything else work.")

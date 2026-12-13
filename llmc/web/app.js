@@ -82,17 +82,19 @@ function renderFolders() {
 
 function renderBackends() {
   const c = S.container, n = S.native;
+  const engine = c.engine || "podman";             // a server started before engines could be chosen says nothing
   let cState, cClass = "";
   if (c.build.state === "building") cState = "Building the image…";
-  else if (c.machine === "missing") { cState = "podman is not installed"; cClass = "bad"; }
+  else if (c.machine === "missing") { cState = c.engine_setting === "auto" ? "Neither podman nor docker is installed" : engine + " is not installed"; cClass = "bad"; }
   else if (c.machine === "none") { cState = "Needs a one-time setup"; cClass = "bad"; }
+  else if (c.machine === "stopped" && engine === "docker") { cState = "docker is not running: start Docker Desktop (or OrbStack, colima)"; cClass = "bad"; }
   else if (c.machine === "stopped") { cState = "The podman machine is stopped (llmc starts it when needed)"; }
   else if (c.machine === "checking") cState = "Checking…";
   else if (!c.image) cState = "Image not built for these tools yet (built on first start)";
   else { cState = "Ready"; cClass = "ok"; }
   const opts = [
     h("button", { type: "button", class: "opt" + (S.backend === "container" ? " on" : ""), "aria-pressed": String(S.backend === "container"), onclick: () => S.backend !== "container" && act("backend", { name: "container" }) },
-      h("b", null, "Container"), h("span", null, "A Linux container (podman). Folders you did not grant do not exist inside. Strongest separation; tools are Linux packages, not your Mac's."),
+      h("b", null, "Container"), h("span", null, "A Linux container (" + engine + "). Folders you did not grant do not exist inside. Strongest separation; tools are Linux packages, not your Mac's."),
       h("div", { class: "state " + cClass }, cState)),
     h("button", { type: "button", class: "opt" + (S.backend === "native" ? " on" : ""), "aria-pressed": String(S.backend === "native"), disabled: !n.available, onclick: () => S.backend !== "native" && act("backend", { name: "native" }) },
       h("b", null, "macOS sandbox"), h("span", null, "Runs directly on this Mac under the system sandbox. Uses the tools you already have (Homebrew, node, Xcode); starts instantly."),
@@ -101,7 +103,14 @@ function renderBackends() {
   const below = [];
   if (S.backend === "container") {
     if (c.build.state === "failed") below.push(h("div", { class: "notice bad" }, c.build.error, c.build.log ? h("pre", null, c.build.log) : null));
-    if (c.machine === "none" || c.machine === "stopped" || (c.machine === "ready" && !c.image))
+    const engines = [["auto", "Automatic"], ["podman", "podman"], ["docker", "docker"]];
+    if (c.engines) below.push(h("div", { class: "below" }, h("span", null, "Run it with"),
+      h("div", { class: "seg", role: "group" }, engines.map(([id, label]) =>
+        h("button", { type: "button", class: "pick" + (id === c.engine_setting ? " on" : ""), "aria-pressed": String(id === c.engine_setting),
+          title: id === "auto" ? "podman if it is installed, otherwise docker" : (c.engines[id] ? null : id + " is not installed on this machine"),
+          onclick: () => id !== c.engine_setting && act("engine", { name: id }) }, label))),
+      c.engine_setting === "auto" && c.machine !== "missing" ? h("span", { class: "about" }, "now: " + engine) : null));
+    if (c.machine === "none" || (c.machine === "stopped" && engine === "podman") || (c.machine === "ready" && !c.image))
       below.push(h("div", { class: "below" },
         h("button", { disabled: c.build.state === "building", onclick: () => act("build", {}) },
           c.machine === "none" ? "Set up now (downloads about 1 GB)" : "Build the image now")));
@@ -253,7 +262,7 @@ $("doctor").addEventListener("click", async () => {
     const r = await api("doctor", { backend: S.backend });
     if (r.error) out.replaceChildren(h("div", { class: "line bad" }, "Could not run: " + r.error));
     else out.replaceChildren(...r.results.map((x) => h("div", { class: "line " + (x.ok ? "" : "bad") }, h("span", { class: x.ok ? "ok" : "bad" }, x.ok ? "✓" : "✗"), x.name + (x.detail ? " (" + x.detail + ")" : ""))),
-      h("div", { class: "verdict " + (r.ok ? "ok" : "bad") }, r.ok ? "The sandbox holds (" + (r.backend === "native" ? "macOS sandbox" : "container") + ")." : "Something is not contained. Do not rely on this backend until it is fixed."));
+      h("div", { class: "verdict " + (r.ok ? "ok" : "bad") }, r.ok ? "The sandbox holds (" + (r.backend === "native" ? "macOS sandbox" : "container" + (r.engine ? ", " + r.engine : "")) + ")." : "Something is not contained. Do not rely on this backend until it is fixed."));
   } catch (e) { out.replaceChildren(h("div", { class: "line bad" }, e.message)); }
   btn.disabled = false;
 });

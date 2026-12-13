@@ -125,6 +125,10 @@ def launch(argv: list[str], backend: str | None, assume: str | None, quiet: bool
 def cmd_ls(_args) -> int:
     pol = policy.load()
     print(f"backend: {pol['backend']}")
+    if pol["backend"] == "container":
+        from . import container
+        left = "  (chosen by llmc: llmc engine)" if pol["container"]["engine"] == "auto" else ""
+        print(f"container engine: {container.engine(pol)}{left}")
     print("folders:")
     if not pol["folders"]:
         print("  (none: the sandbox sees no folder of yours)")
@@ -194,6 +198,24 @@ def cmd_backend(args) -> int:
     return 0
 
 
+def cmd_engine(args) -> int:
+    refuse_inside()
+    from . import container
+    if args.name:
+        with policy.edit("cli", f"engine {args.name}") as p:
+            p["container"]["engine"] = args.name
+    pol = policy.load()
+    name, found = container.engine(pol), container.installed()
+    if not args.name:
+        print(name)
+        return 0
+    say(f"container engine: {name}" + (" (chosen by llmc: podman if it is installed, else docker)"
+                                       if args.name == "auto" else ""))
+    if not found[name]:
+        say(_c(YELLOW, "note: ") + f"{name} is not installed on this machine.")
+    return 0
+
+
 def cmd_tool(args) -> int:
     refuse_inside()
     pol = policy.load()
@@ -203,7 +225,7 @@ def cmd_tool(args) -> int:
         print(f"tools of the {b} backend:")
         for r in rows:
             mark = "on " if r["enabled"] else "off"
-            gone = "" if r["present"] else "  (not installed on this Mac)"
+            gone = "" if r["present"] else "  (not installed on this machine)"
             print(f"  [{mark}] {r['id']:<11} {r['label']}: {r['about']}{gone}")
         if b == "native":
             for c in pol["native"]["custom_tools"]:
@@ -263,7 +285,7 @@ def cmd_skill(args) -> int:
 
 
 def cmd_show(args) -> int:
-    """Print exactly what would be enforced: the Seatbelt profile or the podman command."""
+    """Print exactly what would be enforced: the Seatbelt profile or the podman/docker command."""
     refuse_inside()
     pol = policy.load()
     b = args.backend or pol["backend"]
@@ -276,17 +298,20 @@ def cmd_show(args) -> int:
         print(profile, end="")
     else:
         from . import container
+        try:
+            cmd = container.run_args(pol, cwd, ["freehand"], dict(os.environ), prep.dirs("container"), tty=True)[0]
+        except container.ContainerError as e:
+            die(str(e))
         print(container.containerfile(pol))
         print("# ---- run")
-        print(" ".join(container.run_args(pol, cwd, ["freehand"], dict(os.environ), prep.dirs("container"),
-                                          tty=True)[0]))
+        print(" ".join(cmd))
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"run", "shell", "exec", "ui", "ls", "allow", "block", "forget", "backend", "tool", "package",
-                "skill", "show", "setup", "build", "doctor", "requests"}
+    commands = {"run", "shell", "exec", "ui", "ls", "allow", "block", "forget", "backend", "engine", "tool",
+                "package", "skill", "show", "setup", "build", "doctor", "requests"}
     if argv[:1] == ["help"]:
         argv = ["--help"]
     # `llmc`, `llmc -p "task"`, `llmc -c`: anything that is not one of ours goes to Freehand inside the sandbox.
@@ -322,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("path")
     s = sub.add_parser("backend", help="show or choose the backend: container or native")
     s.add_argument("name", nargs="?", choices=policy.BACKENDS)
+    s = sub.add_parser("engine", help="container: show or choose what runs it: auto, podman or docker")
+    s.add_argument("name", nargs="?", choices=policy.ENGINES)
     s = sub.add_parser("tool", help="list tools, or switch one: llmc tool node on")
     s.add_argument("name", nargs="?")
     s.add_argument("state", nargs="?")
@@ -334,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("paths", nargs="*", metavar="PATH", help="a skill's folder, or a folder of skills")
     s = sub.add_parser("show", help="print what is enforced: the sandbox profile or the container command")
     s.add_argument("--backend", choices=policy.BACKENDS)
-    sub.add_parser("setup", help="container: create the podman machine if needed and build the image")
+    sub.add_parser("setup", help="container: create the podman machine if needed (docker: check it runs) and build the image")
     sub.add_parser("build", help="container: build the image now")
     s = sub.add_parser("doctor", help="prove the sandbox holds: try to break out and report")
     s.add_argument("--backend", choices=policy.BACKENDS)
@@ -377,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{r['id']}  {r['access']}  {r['path']}  {r['reason']}")
             return 0
         return {"ls": cmd_ls, "allow": cmd_allow, "block": cmd_block, "forget": cmd_forget, "backend": cmd_backend,
-                "tool": cmd_tool, "package": cmd_package, "skill": cmd_skill, "show": cmd_show}[args.cmd](args)
+                "engine": cmd_engine, "tool": cmd_tool, "package": cmd_package, "skill": cmd_skill, "show": cmd_show}[args.cmd](args)
     except policy.PolicyError as e:
         die(str(e))
     except KeyboardInterrupt:

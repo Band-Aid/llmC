@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -67,8 +68,9 @@ class Server:
 
         def work() -> None:
             from . import container
-            m = container.machine_state()
-            img = container.image_exists(policy.load()) if m == "ready" else False
+            pol = policy.load()
+            m = container.machine_state(pol)
+            img = container.image_exists(pol) if m == "ready" else False
             with self.lock:
                 self.backend_status.update(machine=m, image=img)
         threading.Thread(target=work, daemon=True).start()
@@ -84,9 +86,10 @@ class Server:
             log_path = policy.home() / "logs" / "build.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                container.ensure_machine(create=True, quiet=True)
+                pol = policy.load()
+                container.ensure_machine(pol, create=True, quiet=True)
                 with open(log_path, "w") as log:
-                    container.build_image(policy.load(), log=log)
+                    container.build_image(pol, log=log)
                 container.prune()
                 result = {"state": "idle", "error": "", "log": ""}
             except Exception as e:                       # shown to the person, whatever it was
@@ -104,6 +107,7 @@ class Server:
     # ------------------------------------------------------------------------------------------- reading
 
     def state(self) -> dict:
+        from . import container
         pol = policy.load()
         self.refresh_backend()
         user_home = os.path.realpath(Path.home())
@@ -154,6 +158,8 @@ class Server:
                        "custom": pol["native"]["custom_tools"],
                        "suggestions": tools.native_suggestions(pol, self.host_path)},
             "container": {"machine": status["machine"], "image": status["image"], "build": build,
+                          "engine": container.engine(pol), "engine_setting": pol["container"]["engine"],
+                          "engines": container.installed(),
                           "tools": tools.container_listing(pol), "packages": pol["container"]["packages"],
                           "base": tools.CONTAINER_BASE_APT},
             "requests": requests_.pending(), "runs": runs, "audit": audit,
@@ -200,6 +206,15 @@ class Server:
                 raise policy.PolicyError("Unknown backend.")
             with policy.edit(who, f"backend {a['name']}") as p:
                 p["backend"] = a["name"]
+            return {}
+        if name == "engine":
+            if a.get("name") not in policy.ENGINES:
+                raise policy.PolicyError("Unknown container engine.")
+            with policy.edit(who, f"engine {a['name']}") as p:
+                p["container"]["engine"] = a["name"]
+            with self.lock:
+                self.backend_status.update(machine="checking", image=False)
+            self.refresh_backend(force=True)
             return {}
         if name == "option":
             if a.get("id") not in policy.DEFAULT["options"]:
@@ -274,8 +289,19 @@ class Server:
 
 def pick_folder() -> str | None:
     """The Mac's own folder chooser, shown by the host. None when the person cancels."""
+    if sys.platform.startswith("linux"):
+        # The desktop's own chooser when there is one (zenity: GNOME and others, kdialog: KDE).
+        for argv in (["zenity", "--file-selection", "--directory", "--title=Choose a folder the sandbox may use"],
+                     ["kdialog", "--getexistingdirectory", os.path.expanduser("~")]):
+            if shutil.which(argv[0]):
+                try:
+                    r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                except subprocess.TimeoutExpired:
+                    return None
+                return r.stdout.strip() or None if r.returncode == 0 else None
+        raise policy.PolicyError("No folder chooser found (zenity or kdialog); type the path instead.")
     if sys.platform != "darwin":
-        raise policy.PolicyError("The folder chooser needs macOS; type the path instead.")
+        raise policy.PolicyError("The folder chooser needs macOS or Linux; type the path instead.")
     script = ('tell application "System Events" to activate\n'
               'tell application "System Events" to set f to choose folder with prompt '
               '"Choose a folder the sandbox may use"\nPOSIX path of f')
